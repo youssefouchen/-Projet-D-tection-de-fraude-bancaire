@@ -59,9 +59,18 @@ with neo4j_driver.session() as session:
     WHERE ALL(r IN v WHERE r.montant >= 3000)
       AND ALL(n IN nodes(cycle)[1..-1] WHERE a.compte_id < n.compte_id)
     RETURN [n IN nodes(cycle) | n.compte_id] AS circuit,
-           [r IN v | r.montant] AS montants
+           [r IN v | r.montant] AS montants,
+           [r IN v | r.tx_id] AS tx_ids
+    ORDER BY tx_ids[0], tx_ids[1], tx_ids[2]
     """
-    cycles = list(session.run(cypher_cycles))
+    tx_utilisees = set()
+    cycles = []
+    for rec in session.run(cypher_cycles):
+        tids = rec["tx_ids"]
+        if not any(t in tx_utilisees for t in tids) and len(set(rec["circuit"][:-1])) == len(tids):
+            tx_utilisees.update(tids)
+            cycles.append(rec)
+
     for i, rec in enumerate(cycles, 1):
         chemin = " -> ".join(rec["circuit"])
         montants = " -> ".join(f"{m:,.0f}€" for m in rec["montants"])
@@ -87,16 +96,17 @@ print("\n" + "=" * 70)
 print(f"3. REDIS (Opérations par compte sur la dernière minute — Seuil : {SEUIL_OPS_PAR_MINUTE}/min)")
 print("=" * 70)
 
-# Requête Redis #1 : Lister les comptes signalés pour dépassement de cadence (SMEMBERS)
+# Requête Redis #1 : Lister les comptes signalés pour dépassement de cadence (SMEMBERS + HGET)
 print("\n[Requête Redis #1] Comptes ayant dépassé la limite d'opérations par minute :")
 comptes_suspects = sorted(r.smembers("alertes_minute"))
 for cpt in comptes_suspects:
+    pic = r.hget("pics_minute", cpt) or "?"
     nb_actuel = r.get(f"ops_minute:{cpt}")
     ttl = r.ttl(f"ops_minute:{cpt}")
     if nb_actuel:
-        print(f"  - ALERTE {cpt} : {nb_actuel} opérations sur la minute en cours (expire dans {ttl}s)")
+        print(f"  - ALERTE {cpt} : pic = {pic} op/min | En cours : {nb_actuel} op (expire dans {ttl}s)")
     else:
-        print(f"  - ALERTE {cpt} : dépassement enregistré (fenêtre de 60s déjà expirée)")
+        print(f"  - ALERTE {cpt} : pic enregistré = {pic} op/min (fenêtre de 60s terminée)")
 
 # Requête Redis #2 : Consulter les compteurs actifs en mémoire (KEYS + GET + TTL)
 print("\n[Requête Redis #2] État en direct des compteurs de la dernière minute :")

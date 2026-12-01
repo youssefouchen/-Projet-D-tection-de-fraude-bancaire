@@ -91,6 +91,10 @@ def enregistrer_virement(tx_id, source_id, dest_id, montant, motif, en_direct=Fa
 
         if nb_ops > SEUIL_OPS_PAR_MINUTE:
             r.sadd("alertes_minute", source_id)
+            # Sauvegarder le record d'opérations/min pour qu'il reste visible même après 60s
+            ancien_pic = int(r.hget("pics_minute", source_id) or 0)
+            if nb_ops > ancien_pic:
+                r.hset("pics_minute", source_id, nb_ops)
 
 
 # =============================================================================
